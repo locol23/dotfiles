@@ -1,0 +1,224 @@
+#!/bin/bash
+# Isolated driver for the dotfiles shell, tmux, and nvim configs.
+# Never touches the account home, the default tmux server, or herdr.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
+REAL_HOME="$(python3 -c 'import os,pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
+EVIDENCE_ROOT="$REAL_HOME/Library/Logs/dotfiles-verify"
+ZSH_BIN="/opt/homebrew/bin/zsh"
+CURRENT="$EVIDENCE_ROOT/current"
+
+die() { echo "control-dotfiles: $*" >&2; exit 1; }
+
+load_run() {
+  [[ -f "$CURRENT" ]] || die "no current run. Run launch first."
+  RUN_ID="$(tr -d '[:space:]' <"$CURRENT")"
+  EVIDENCE="$EVIDENCE_ROOT/$RUN_ID"
+  # shellcheck disable=SC1090
+  source "$EVIDENCE/env"
+  [[ "$HOME_DIR" == /tmp/dotfiles-verify-*"/home" ]] || die "refusing home outside /tmp: $HOME_DIR"
+  [[ "$HOME_DIR" != "$REAL_HOME" ]] || die "refusing to drive the account home"
+  [[ "$SCRATCH" == /tmp/dotfiles-verify-* ]] || die "refusing scratch outside /tmp: $SCRATCH"
+  [[ -d "$SCRATCH" ]] || die "scratch missing: $SCRATCH"
+}
+
+export_isolated() {
+  unset TMUX TMUX_PANE HERDR_PANE_ID HERDR_SESSION GITHUB_PERSONAL_ACCESS_TOKEN
+  export HOME="$HOME_DIR"
+  export ZDOTDIR="$HOME_DIR"
+  export HERDR_ENV=verify
+  export XDG_CONFIG_HOME="$HOME_DIR/.config"
+  export XDG_CACHE_HOME="$HOME_DIR/.cache"
+  export XDG_DATA_HOME="$HOME_DIR/.local/share"
+  export XDG_STATE_HOME="$HOME_DIR/.local/state"
+  export GIT_PAGER=cat
+  export PAGER=cat
+  export TERM="${TERM:-xterm-256color}"
+}
+
+redact() {
+  local file="$1"
+  [[ -f "$file" ]] || return 0
+  python3 - "$file" <<'PY'
+import re, sys
+path = sys.argv[1]
+text = open(path, errors="replace").read()
+text = re.sub(r"github_pat_[A-Za-z0-9_]+", "[REDACTED]", text)
+text = re.sub(r"gh[posu]_[A-Za-z0-9]+", "[REDACTED]", text)
+open(path, "w").write(text)
+PY
+}
+
+run_zsh() {
+  local transcript="$1"
+  local shell_cmd="$2"
+  local status=0
+  export_isolated
+  script -q -e "$transcript" "$ZSH_BIN" -i -c "$shell_cmd" || status=$?
+  redact "$transcript"
+  return "$status"
+}
+
+launch() {
+  mkdir -p "$EVIDENCE_ROOT"
+  if [[ -f "$CURRENT" ]]; then
+    local old scratch_old
+    old="$(tr -d '[:space:]' <"$CURRENT")"
+    scratch_old="/tmp/dotfiles-verify-$old"
+    if [[ -d "$scratch_old" ]]; then
+      die "run $old still has scratch at $scratch_old. Run cleanup first."
+    fi
+  fi
+  [[ -x "$ZSH_BIN" ]] || die "missing $ZSH_BIN"
+  RUN_ID="$(date +%Y%m%dT%H%M%S)-$$"
+  SCRATCH="/tmp/dotfiles-verify-$RUN_ID"
+  HOME_DIR="$SCRATCH/home"
+  EVIDENCE="$EVIDENCE_ROOT/$RUN_ID"
+  TMUX_SOCK="$SCRATCH/tmux.sock"
+  mkdir -p "$HOME_DIR/.config" "$HOME_DIR/.cache" "$HOME_DIR/.local/share" "$HOME_DIR/.local/state" "$HOME_DIR/work" "$EVIDENCE"
+  ln -sfn "$REPO/.zshrc" "$HOME_DIR/.zshrc"
+  ln -sfn "$REPO/.zshenv" "$HOME_DIR/.zshenv"
+  ln -sfn "$REPO/.zprofile" "$HOME_DIR/.zprofile"
+  ln -sfn "$REPO/.p10k.zsh" "$HOME_DIR/.p10k.zsh"
+  ln -sfn "$REPO/.zsh" "$HOME_DIR/.zsh"
+  ln -sfn "$REPO/.gitconfig" "$HOME_DIR/.gitconfig"
+  ln -sfn "$REPO/.gitignore_global" "$HOME_DIR/.gitignore_global"
+  cp "$REPO/.gitconfig.local" "$HOME_DIR/.gitconfig.local"
+  : >"$HOME_DIR/.zshrc.local"
+  ln -sfn "$REPO/nvim" "$HOME_DIR/.config/nvim"
+  local sample="$HOME_DIR/work/sample-repo"
+  mkdir -p "$sample"
+  HOME="$HOME_DIR" git -C "$sample" init -b main >/dev/null
+  printf 'sample\n' >"$sample/README.md"
+  cat >"$EVIDENCE/env" <<EOF
+RUN_ID=$RUN_ID
+SCRATCH=$SCRATCH
+HOME_DIR=$HOME_DIR
+EVIDENCE=$EVIDENCE
+REPO=$REPO
+TMUX_SOCK=$TMUX_SOCK
+REAL_HOME=$REAL_HOME
+EOF
+  printf '%s\n' "$RUN_ID" >"$CURRENT"
+  echo "warming interactive zsh (zinit clones on a cold home)"
+  if ! run_zsh "$EVIDENCE/launch-shell.txt" 'alias g'; then
+    die "launch shell failed. Transcript: $EVIDENCE/launch-shell.txt"
+  fi
+  if ! grep -F 'g=git' "$EVIDENCE/launch-shell.txt" >/dev/null; then
+    die "launch shell did not define alias g=git. Transcript: $EVIDENCE/launch-shell.txt"
+  fi
+  printf 'ready run=%s scratch=%s evidence=%s\n' "$RUN_ID" "$SCRATCH" "$EVIDENCE"
+}
+
+doctor() {
+  load_run
+  [[ -x "$ZSH_BIN" ]] || die "missing $ZSH_BIN"
+  [[ "$(readlink "$HOME_DIR/.zshrc")" == "$REPO/.zshrc" ]] || die ".zshrc does not point at $REPO"
+  [[ "$(readlink "$HOME_DIR/.zsh")" == "$REPO/.zsh" ]] || die ".zsh does not point at $REPO"
+  [[ "$(readlink "$HOME_DIR/.config/nvim")" == "$REPO/nvim" ]] || die "nvim config does not point at $REPO"
+  local zsh_version nvim_line tmux_line
+  zsh_version="$("$ZSH_BIN" --version)"
+  if command -v nvim >/dev/null 2>&1; then
+    nvim_line="$(nvim --version | head -n 1)"
+  else
+    nvim_line="nvim missing"
+  fi
+  if command -v tmux >/dev/null 2>&1; then
+    tmux_line="$(tmux -V)"
+  else
+    tmux_line="tmux missing"
+  fi
+  run_zsh "$EVIDENCE/doctor-shell.txt" 'alias g'
+  grep -F 'g=git' "$EVIDENCE/doctor-shell.txt" >/dev/null || die "doctor: alias g is not git"
+  {
+    echo "doctor ok"
+    echo "run=$RUN_ID"
+    echo "zsh=$zsh_version"
+    echo "nvim=$nvim_line"
+    echo "tmux=$tmux_line"
+    echo "home=$HOME_DIR"
+    echo "herdr_env=verify"
+    echo "alias-g=git"
+  } | tee "$EVIDENCE/doctor.txt"
+}
+
+shell_drive() {
+  load_run
+  [[ $# -ge 1 ]] || die "usage: control-dotfiles shell -- '<zsh command>'"
+  local stamp transcript status=0
+  stamp="$(date +%H%M%S)"
+  transcript="$EVIDENCE/shell-$stamp.txt"
+  run_zsh "$transcript" "$*" || status=$?
+  echo "transcript=$transcript"
+  return "$status"
+}
+
+tmux_drive() {
+  load_run
+  command -v tmux >/dev/null 2>&1 || die "tmux missing"
+  [[ ! -S "${TMUX:-}" ]] || die "TMUX is set; refusing to touch the user's server"
+  tmux -S "$TMUX_SOCK" -f "$REPO/.tmux.conf" new-session -d -s verify
+  {
+    echo "socket=$TMUX_SOCK"
+    tmux -S "$TMUX_SOCK" display-message -p 'session=#{session_name}'
+    tmux -S "$TMUX_SOCK" show-options -g prefix
+    tmux -S "$TMUX_SOCK" show-options -g base-index
+  } | tee "$EVIDENCE/tmux-prefix.txt"
+}
+
+nvim_drive() {
+  load_run
+  command -v nvim >/dev/null 2>&1 || die "nvim missing"
+  export_isolated
+  local transcript="$EVIDENCE/nvim-startup.txt"
+  if [[ $# -eq 0 ]]; then
+    nvim --headless "+lua io.write('mapleader=[' .. tostring(vim.g.mapleader) .. '] number=' .. tostring(vim.o.number) .. '\n')" +qa >"$transcript" 2>&1
+  else
+    nvim "$@" >"$transcript" 2>&1
+  fi
+  redact "$transcript"
+  echo "transcript=$transcript"
+  cat "$transcript"
+}
+
+cleanup() {
+  if [[ ! -f "$CURRENT" ]]; then
+    echo "nothing to clean"
+    exit 0
+  fi
+  RUN_ID="$(tr -d '[:space:]' <"$CURRENT")"
+  EVIDENCE="$EVIDENCE_ROOT/$RUN_ID"
+  # shellcheck disable=SC1090
+  [[ -f "$EVIDENCE/env" ]] || die "missing $EVIDENCE/env"
+  source "$EVIDENCE/env"
+  if [[ -S "$TMUX_SOCK" ]] && tmux -S "$TMUX_SOCK" has-session -t verify >/dev/null 2>&1; then
+    tmux -S "$TMUX_SOCK" kill-server
+  fi
+  if [[ "$SCRATCH" == /tmp/dotfiles-verify-* && -d "$SCRATCH" ]]; then
+    rm -rf "$SCRATCH"
+  fi
+  rm -f "$CURRENT"
+  echo "cleaned run=$RUN_ID"
+  echo "evidence kept at $EVIDENCE"
+}
+
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+  launch) launch ;;
+  doctor) doctor ;;
+  shell)
+    [[ "${1:-}" == "--" ]] && shift
+    shell_drive "$@"
+    ;;
+  tmux) tmux_drive ;;
+  nvim)
+    [[ "${1:-}" == "--" ]] && shift
+    nvim_drive "$@"
+    ;;
+  cleanup) cleanup ;;
+  *)
+    die "usage: control-dotfiles {launch|doctor|shell -- '<cmd>'|tmux|nvim [-- args]|cleanup}"
+    ;;
+esac
