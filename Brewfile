@@ -1,5 +1,6 @@
 # tap "atlassian-labs/acli"
 # brew "atlassian-labs/acli/acli"
+brew "argocd"
 brew "awscli"
 brew "bat"
 brew "bazel"
