@@ -1,0 +1,26 @@
+---
+description: pstack owns orchestration; ECC keeps hooks and domain skills
+alwaysApply: true
+---
+
+# pstack / ECC boundary
+
+Orchestration belongs to pstack. Do not start the overlapping ECC workflows.
+
+| Work | Use | Do not start |
+|------|-----|----------------|
+| Feature planning, refactor planning | poteto-mode | ECC planner, blueprint |
+| Architecture | architect | ECC architect, code-architect |
+| Test-first implementation | tdd | ECC tdd-guide, tdd-workflow |
+| Review of a change | interrogate | ECC code-reviewer |
+
+The everything-claude-code plugin stays enabled. It supplies hooks and specialized skills. Do not disable the plugin to silence the rows above.
+
+Keep using ECC for:
+
+- Plugin hooks: bash preflight, config protection, quality gate, session start
+- Language and domain reviewers: typescript, python, go, rust, java, kotlin, cpp, csharp, dart, flutter, database, healthcare, security-reviewer
+- Build-error resolvers, e2e-runner, doc-updater, docs-lookup
+- Domain skills: language patterns, database, security checklists, framework packs
+
+This overrides ECC rules that say to call planner, architect, tdd-guide, or code-reviewer immediately.
