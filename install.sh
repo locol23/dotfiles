@@ -384,6 +384,10 @@ ln -sf $DOTFILES_HOME/.claude/statusline.sh ~/.claude/statusline.sh
 # ~/.cursor/{skills,agents} pointing at the same tree: skills are not deduped by
 # realpath, so every extra root re-lists all of them in the agent's context.
 # .cursor/ is only needed for Cursor-only config (rules/*.mdc, mcp.json).
+# User-level rules apply in every project. pstack-models.mdc is written by
+# /setup-pstack and is not in this repo.
+mkdir -p ~/.cursor/rules
+ln -sf $DOTFILES_HOME/.cursor/rules/ecc-pstack-boundary.mdc ~/.cursor/rules/ecc-pstack-boundary.mdc
 
 # Serena
 mkdir -p ~/.serena
