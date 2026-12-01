@@ -71,7 +71,7 @@ return {
 			},
 		})
 
-		-- ESLint: configure with EslintFixAll command and fix on save
+		-- ESLint: EslintFixAll command, plus fix on save unless conform runs `oxlint --fix`
 		vim.lsp.config("eslint", {
 			capabilities = capabilities,
 			on_attach = function(client, bufnr)
@@ -86,6 +86,16 @@ return {
 						},
 					}, nil, bufnr)
 				end, { desc = "Fix all eslint problems for this buffer" })
+
+				-- oxlint owns fix on save where conform runs `oxlint --fix` (JS/TS, once installed);
+				-- vue/svelte and not-yet-installed projects keep ESLint fixes
+				local conform = require("conform")
+				if
+					vim.tbl_contains(conform.list_formatters_for_buffer(bufnr), "oxlint")
+					and conform.get_formatter_info("oxlint", bufnr).available
+				then
+					return
+				end
 
 				vim.api.nvim_create_autocmd("BufWritePre", {
 					buffer = bufnr,
@@ -111,5 +121,27 @@ return {
 			end
 		end
 		vim.lsp.enable(servers_to_enable)
+
+		-- oxlint: diagnostics and code actions; fix on save is conform's `oxlint --fix`.
+		-- Not in `servers`, so Mason does not install it: uses the project's node_modules/.bin/oxlint.
+		local oxc = require("config.oxc")
+		local lspconfig_oxlint_root_dir = vim.lsp.config.oxlint.root_dir
+		vim.lsp.config("oxlint", {
+			capabilities = capabilities,
+			-- start only in oxlint projects with oxlint installed: since lspconfig fa98da40 it would
+			-- otherwise start in every JS/TS buffer, and warn on each one before `npm install`
+			root_dir = function(bufnr, on_dir)
+				lspconfig_oxlint_root_dir(bufnr, function(root)
+					if root and oxc.find_bin(root, "oxlint") then
+						on_dir(root)
+					end
+				end)
+			end,
+			-- lspconfig only checks <root_dir>/node_modules/.bin
+			cmd = function(dispatchers, config)
+				return vim.lsp.rpc.start({ oxc.find_bin(config.root_dir, "oxlint"), "--lsp" }, dispatchers)
+			end,
+		})
+		vim.lsp.enable("oxlint")
 	end,
 }
