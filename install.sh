@@ -158,7 +158,10 @@ open -a Ollama
 # Google's Roman mode (smRoman) is the ASCII source, so no ABC layout is needed.
 # defaults write = login-time seed (HIToolbox rereads prefs at login);
 # TISEnableInputSource below = immediate effect via the supported API.
-if [ -d "/Library/Input Methods/GoogleJapaneseInput.app" ]; then
+# Seed once: every re-run stacks another duplicate "Hiragana (Google)" in the
+# live session's Input Sources. Prefs on disk stay clean; the duplicates live
+# in the running session.
+if [ -d "/Library/Input Methods/GoogleJapaneseInput.app" ] && ! is_done google-ime; then
   open "/Library/Input Methods/GoogleJapaneseInput.app"
   sleep 2
   defaults write com.apple.HIToolbox AppleEnabledInputSources '(
@@ -270,6 +273,7 @@ PY
     fi
     echo "Google IME seeded as Japanese input — LOG OUT/IN (or restart) to apply."
   fi
+  mark_done google-ime
 fi
 
 # Ghostty
